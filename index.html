@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<!--
+  ╔══════════════════════════════════════════════════════════════════════╗
+  ║   SIMULADOR CLÍNICO: INSUFICIENCIA DE ACOMODACIÓN                   ║
+  ║   Desarrollado con Alpine.js + Tailwind CSS                          ║
+  ║   Estructura: HTML monolítico con CSS embebido y lógica Alpine.js    ║
+  ╚══════════════════════════════════════════════════════════════════════╝
+-->
+<html lang="es" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador Clínico · Insuficiencia de Acomodación</title>
+
+  <!-- ── Tailwind CSS CDN ─────────────────────────────────────────── -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- ── Google Fonts: Syne (display) + Source Serif 4 (body) ───── -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,300;0,8..60,400;1,8..60,300&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── CSS Custom Properties ─────────────────────────────────────── */
+    :root {
+      --accent:   #38bdf8;   /* sky-400   */
+      --accent2:  #818cf8;   /* indigo-400 */
+      --success:  #34d399;   /* emerald-400 */
+      --danger:   #f87171;   /* red-400   */
+      --warn:     #fbbf24;   /* amber-400 */
+      --grid-col: rgba(148,163,184,.06);
+    }
+
+    /* ── Base typography ───────────────────────────────────────────── */
+    body { font-family: 'Source Serif 4', Georgia, serif; }
+    .font-display { font-family: 'Syne', sans-serif; }
+
+    /* ── Animated grid background ──────────────────────────────────── */
+    .bg-grid {
+      background-image:
+        linear-gradient(var(--grid-col) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-col) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       BLUR VISION EFFECT
+       Simula el desenfoque que experimenta un paciente con
+       insuficiencia de acomodación al intentar enfocar de cerca.
+       La animación oscila entre blur(0) y blur(4px) para simular
+       el esfuerzo acomodativo fallido (fluctuación del foco).
+    ═══════════════════════════════════════════════════════════════ */
+    @keyframes blurPulse {
+      0%   { filter: blur(0px);   opacity: 1;    }
+      40%  { filter: blur(3.5px); opacity: 0.75; }
+      60%  { filter: blur(4px);   opacity: 0.7;  }
+      100% { filter: blur(0px);   opacity: 1;    }
+    }
+    .blur-vision {
+      animation: blurPulse 3.2s ease-in-out infinite;
+      display: inline-block;
+    }
+
+    /* ── Neon glow border on active card ───────────────────────────── */
+    @keyframes glowPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(56,189,248,.0); }
+      50%       { box-shadow: 0 0 22px 4px rgba(56,189,248,.22); }
+    }
+    .glow-border { animation: glowPulse 2.8s ease-in-out infinite; }
+
+    /* ── Progress bar fill animation ────────────────────────────────── */
+    .progress-fill { transition: width .7s cubic-bezier(.4,0,.2,1); }
+
+    /* ── Fade-in for phase transitions ──────────────────────────────── */
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(16px); }
+      to   { opacity: 1; transform: translateY(0);    }
+    }
+    .fade-up { animation: fadeSlideUp .45s ease both; }
+
+    /* ── Option button hover effect ─────────────────────────────────── */
+    .opt-btn {
+      transition: background .2s, border-color .2s, transform .15s, box-shadow .2s;
+    }
+    .opt-btn:hover:not(:disabled) {
+      transform: translateX(4px);
+      box-shadow: -3px 0 0 0 var(--accent);
+    }
+    .opt-btn:disabled { cursor: not-allowed; opacity: .7; }
+
+    /* ── Scan line overlay (CRT feel) ────────────────────────────────── */
+    .scanlines::before {
+      content: '';
+      position: fixed; inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,.07) 2px,
+        rgba(0,0,0,.07) 4px
+      );
+      pointer-events: none;
+      z-index: 999;
+    }
+
+    /* ── Scrollbar styling ───────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+
+    /* ── Eye diagram lines ───────────────────────────────────────────── */
+    @keyframes dashMove {
+      to { stroke-dashoffset: -20; }
+    }
+    .ray-animate { animation: dashMove 1.2s linear infinite; }
+  </style>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+    ALPINE.JS DATA — definido ANTES de cargar Alpine para evitar errores
+    de referencia. Alpine lee window.caseData al inicializar x-data.
+    ══════════════════════════════════════════════════════════════════ -->
+  <script>
+    /* ── Datos del caso clínico ──────────────────────────────────────
+       Estructura de fases:
+         phase  → índice de la fase actual (0-based)
+         score  → puntuación acumulada
+         answered → la pregunta actual ya fue respondida
+       Cada fase tiene:
+         title, context (texto introductorio), blurText (texto borroso),
+         question, options[] con { text, correct, explanation }
+    ─────────────────────────────────────────────────────────────────── */
+    window.caseData = function () {
+      return {
+        /* ── Estado global ────────────────────────────────────────── */
+        phase: 0,          // fase actual
+        score: 0,          // puntos acumulados
+        maxScore: 30,      // puntos máximos posibles
+        answered: false,   // ¿ya respondió la pregunta actual?
+        selectedIdx: null, // índice de opción seleccionada
+        showFeedback: false,
+        feedbackText: '',
+        feedbackCorrect: false,
+        finished: false,
+        showBlur: true,    // toggle del efecto borroso
+
+        /* ══════════════════════════════════════════════════════════
+           FASES DEL CASO CLÍNICO
+           Basadas en: AAO Preferred Practice Pattern, COVD Clinical
+           Guidelines, y protocolo PEDIG para terapia visual.
+        ════════════════════════════════════════════════════════════ */
+        phases: [
+
+          /* ─── FASE 1: ANAMNESIS ─────────────────────────────────── */
+          {
+            id: 1,
+            label: 'Fase 1 · Anamnesis',
+            icon: '🩺',
+            title: 'Caso Clínico: Paciente de 14 años',
+            context: `Sebastián, 14 años, acude a consulta refiriendo dificultad para leer durante más
+              de 15–20 minutos. Sus padres notan que frecuentemente se queja de dolor de cabeza
+              frontal al hacer tareas escolares. Niega traumatismos y tiene historia de buena
+              salud general. AV sc: 20/20 OD y OI. No usa corrección óptica.`,
+            blurText: `"Cuando leo, las letras se ponen borrosas y me duele la cabeza. 
+              Tengo que cerrar los ojos un momento para ver bien de nuevo..."`,
+            question: '¿Cuál de los siguientes síntomas es MÁS característico de la Insuficiencia de Acomodación (IA)?',
+            points: 10,
+            options: [
+              {
+                text: 'Diplopía binocular intermitente en visión lejana con fotofobia severa',
+                correct: false,
+                explanation: `❌ Incorrecto. La diplopía en visión lejana orienta hacia problemas de vergencias 
+                  (exoforia descompensada) o parálisis del VI par craneal, no hacia IA. La fotofobia severa 
+                  sugiere patología corneal, uveítis o migraña. En la IA los síntomas son principalmente 
+                  en visión próxima (VP) y se relacionan con el esfuerzo acomodativo sostenido.`
+              },
+              {
+                text: 'Visión borrosa intermitente en visión próxima, astenopía y cefalea frontal tras lectura prolongada',
+                correct: true,
+                explanation: `✅ Correcto. La tríada clásica de IA incluye: (1) visión borrosa en VP que 
+                  fluctúa con el esfuerzo, (2) astenopía (fatiga ocular) y (3) cefalea de tipo tensional 
+                  frontal o supraorbital. Según la AAO (2022), la IA se define como una amplitud de 
+                  acomodación (AA) inferior al 50% del valor esperado para la edad según la fórmula de 
+                  Hofstetter (mínimo esperado = 15 − 0.25 × edad). A los 14 años: AA mínima = 11.5 D. 
+                  Los síntomas empeoran con tareas en VP prolongadas y mejoran con el reposo visual.`
+              },
+              {
+                text: 'Miopía progresiva con halos nocturnos y dificultad en visión lejana',
+                correct: false,
+                explanation: `❌ Incorrecto. Los halos nocturnos y la dificultad en visión lejana son 
+                  propios de miopía o aberraciones de alto orden (queratocono inicial, aberración esférica). 
+                  La IA no afecta la visión lejana porque la relajación del cristalino (estado tónico) 
+                  es normal; el déficit ocurre al intentar contraer el músculo ciliar para VP.`
+              },
+              {
+                text: 'Ojo rojo unilateral persistente con secreción mucopurulenta y lagrimeo',
+                correct: false,
+                explanation: `❌ Incorrecto. Ojo rojo con secreción orienta a conjuntivitis bacteriana, 
+                  blefaritis o dacriocistitis obstructiva. La IA es una disfunción funcional del sistema 
+                  acomodativo sin signos inflamatorios externos; la biomicroscopía y el segmento anterior 
+                  son completamente normales en estos pacientes.`
+              }
+            ]
+          },
+
+          /* ─── FASE 2: EVALUACIÓN CLÍNICA ────────────────────────── */
+          {
+            id: 2,
+            label: 'Fase 2 · Evaluación',
+            icon: '🔬',
+            title: 'Medición de la Amplitud de Acomodación',
+            context: `Con base en los síntomas, sospechas IA. Para confirmar el diagnóstico debes 
+              medir objetivamente la Amplitud de Acomodación (AA). El examen previo muestra: 
+              Cover Test ortoforia lejos y cerca, MEM +1.25 D OD/OI, ARN/ARP (+1.50/−0.75 D), 
+              y flexibilidad acomodativa monocular de 3 cpm (esperado ≥ 11 cpm en niños).`,
+            blurText: `"Cuando acerco la cartilla poco a poco, en cierto punto ya no puedo 
+              leer las letras sin importar cuánto me esfuerce..."`,
+            question: '¿Cuál es el método estándar de ORO para medir la Amplitud de Acomodación en clínica?',
+            points: 10,
+            options: [
+              {
+                text: 'Retinoscopía de Mohindra en oscuridad total sin cicloplejía',
+                correct: false,
+                explanation: `❌ Incorrecto. La retinoscopía de Mohindra mide el error refractivo en estado 
+                  dinámico (mide el lag acomodativo) pero NO cuantifica la AA. Es una técnica valiosa en 
+                  niños preverbales y en pacientes que no cooperan para refracción subjetiva, pero no 
+                  sustituye la prueba de acercamiento para medir el máximo estímulo acomodativo tolerable.`
+              },
+              {
+                text: 'Prueba de acercamiento con optotipo (Push-up) o regla de RAF, monocularmente',
+                correct: true,
+                explanation: `✅ Correcto. El método Push-up con regla de RAF (Royal Air Force) es el 
+                  estándar clínico para medir AA. Procedimiento: paciente con su corrección habitual, 
+                  se acerca un optotipo equivalente a 20/30 (0.37M) desde ~40 cm hasta el punto de 
+                  primer borrosidad sostenida. La distancia se convierte a dioptrías (AA = 100/cm). 
+                  IMPORTANTE: debe medirse monocularmente para eliminar la influencia convergente. 
+                  Comparar con la fórmula de Hofstetter:
+                  • Mínimo = 15 − 0.25 × edad
+                  • Promedio = 18.5 − 0.30 × edad  
+                  • Máximo = 25 − 0.40 × edad
+                  En Sebastián (14 a): AA mínima esperada = 11.5 D. Si mide ≤ 5.75 D → IA confirmada.`
+              },
+              {
+                text: 'Topografía corneal y biometría óptica con IOLMaster',
+                correct: false,
+                explanation: `❌ Incorrecto. La topografía corneal evalúa curvatura, astigmatismo irregular 
+                  y ectasias (queratocono). La biometría óptica mide longitud axial para cálculo de LIO 
+                  en cirugía de catarata. Ninguna de estas pruebas mide la función del músculo ciliar 
+                  ni la capacidad de cambio en el poder dióptrico del cristalino.`
+              },
+              {
+                text: 'Campimetría automatizada Humphrey 24-2 con estrategia SITA-Standard',
+                correct: false,
+                explanation: `❌ Incorrecto. La campimetría evalúa el campo visual para detectar defectos 
+                  relacionados con glaucoma, lesiones del nervio óptico o vías visuales retroquiasmáticas. 
+                  La IA es una disfunción del segmento anterior/sistema nervioso autónomo parasimpático; 
+                  el campo visual es completamente normal en estos pacientes.`
+              }
+            ]
+          },
+
+          /* ─── FASE 3: TERAPIA VISUAL ─────────────────────────────── */
+          {
+            id: 3,
+            label: 'Fase 3 · Terapia Visual',
+            icon: '🧵',
+            title: 'Plan de Terapia Visual: Cuerda de Brock',
+            context: `Confirmas el diagnóstico: AA OD 5.0 D / OI 4.5 D (< 50% del valor mínimo de Hofstetter). 
+              Flexibilidad acomodativa monocular 3 cpm. Prescribes terapia visual en consultorio + hogar. 
+              El protocolo PEDIG (2019) y los estudios de Scheiman & Wick establecen ejercicios escalonados. 
+              Decides iniciar con estimulación acomodativa domiciliaria.`,
+            blurText: `"El doctor me dijo que con ejercicios puedo 'entrenar' mis ojos para 
+              que puedan enfocar bien de cerca durante más tiempo..."`,
+            question: '¿Cuál es el objetivo terapéutico PRINCIPAL de la Cuerda de Brock en el tratamiento de la IA?',
+            points: 10,
+            options: [
+              {
+                text: 'Reducir el astigmatismo corneal mediante estimulación de la musculatura extrínseca',
+                correct: false,
+                explanation: `❌ Incorrecto. El astigmatismo corneal es una condición refractiva determinada 
+                  por la geometría de la córnea; no puede modificarse con ejercicios musculares. La cuerda 
+                  de Brock actúa sobre el sistema de vergencias y el reflejo acomodación-convergencia, 
+                  no sobre la curvatura corneal.`
+              },
+              {
+                text: 'Estimular la vergencia fusional negativa para tratar exotropias intermitentes',
+                correct: false,
+                explanation: `❌ Incorrecto. La vergencia fusional negativa (divergencia) se estimula para 
+                  tratar endoforias o endotropias. La cuerda de Brock, en su uso primario, es una herramienta 
+                  de concientización sensoriomotora: el paciente aprecia el fenómeno de diplopia fisiológica 
+                  y la localización espacial, lo que sirve para normalizar la vergencia fusional positiva 
+                  y mejorar la integración acomodación-convergencia.`
+              },
+              {
+                text: 'Normalizar el reflejo acomodación-convergencia (AC/A) mediante estimulación del punto próximo y diplopia fisiológica consciente',
+                correct: true,
+                explanation: `✅ Correcto. La Cuerda de Brock es una herramienta multifuncional de terapia 
+                  visual propuesta por Frederick Brock. En IA se utiliza para:
+                  
+                  1. CONCIENTIZACIÓN de la diplopia fisiológica: el paciente aprende que cada ojo ve 
+                     imágenes ligeramente distintas → estimula la fusión binocular activa.
+                  
+                  2. NORMALIZACIÓN del ratio AC/A: la convergencia hacia cuentas cada vez más próximas 
+                     fuerza un aumento proporcional del estímulo acomodativo, re-entrenando el reflejo 
+                     acomodación-convergencia (relación normal: 4–6 Δ/D).
+                  
+                  3. ESTIMULACIÓN DEL PUNTO PRÓXIMO: mover gradualmente las cuentas desde 40 cm hasta 
+                     5–8 cm ejercita el músculo ciliar a su máximo rango, aumentando la AA (principio 
+                     de sobrecarga progresiva, análogo al entrenamiento muscular).
+                  
+                  Protocolo estándar (Scheiman & Wick, 2008):
+                  • Cuerda de 1.5–2 m con 3 cuentas de colores
+                  • Inicio: cuentas a 40, 20 y 10 cm
+                  • El paciente fija cada cuenta y describe el patrón en V o X de la cuerda
+                  • Progresión semanal acercando las cuentas 2–3 cm
+                  • Frecuencia: 10–15 min/día, 5 días/semana
+                  • Objetivo: AA funcional ≥ 80% del valor de Hofstetter en 8–12 semanas`
+              },
+              {
+                text: 'Fortalecer el músculo recto superior para corregir hiperforia compensada',
+                correct: false,
+                explanation: `❌ Incorrecto. La hiperforia (desviación vertical) se aborda con prismas, 
+                  oclusión o cirugía del músculo oblicuo o recto vertical, no con cuerda de Brock. 
+                  La cuerda actúa en el plano horizontal del sistema vergencial y no tiene efecto 
+                  terapéutico directo sobre las desviaciones verticales.`
+              }
+            ]
+          }
+        ],
+
+        /* ══════════════════════════════════════════════════════════
+           MÉTODOS
+        ════════════════════════════════════════════════════════════ */
+
+        /** Devuelve la fase activa */
+        get currentPhase() {
+          return this.phases[this.phase];
+        },
+
+        /** Porcentaje de progreso para la barra */
+        get progress() {
+          return Math.round((this.phase / this.phases.length) * 100);
+        },
+
+        /** Color de score según rendimiento */
+        get scoreColor() {
+          const pct = this.score / this.maxScore;
+          if (pct >= .8) return 'text-emerald-400';
+          if (pct >= .5) return 'text-amber-400';
+          return 'text-red-400';
+        },
+
+        /**
+         * Maneja la selección de una opción.
+         * @param {number} idx - Índice de la opción seleccionada
+         */
+        selectOption(idx) {
+          if (this.answered) return; // Evita doble respuesta
+
+          this.answered     = true;
+          this.selectedIdx  = idx;
+          const opt         = this.currentPhase.options[idx];
+          this.feedbackCorrect = opt.correct;
+          this.feedbackText    = opt.explanation;
+          this.showFeedback    = true;
+
+          if (opt.correct) {
+            this.score += this.currentPhase.points;
+          }
+        },
+
+        /**
+         * Avanza a la siguiente fase o finaliza el simulador.
+         */
+        nextPhase() {
+          this.showFeedback = false;
+          this.answered     = false;
+          this.selectedIdx  = null;
+
+          if (this.phase < this.phases.length - 1) {
+            this.phase++;
+          } else {
+            this.finished = true;
+          }
+        },
+
+        /** Calificación final textual */
+        get finalGrade() {
+          const pct = this.score / this.maxScore;
+          if (pct === 1)   return { label: 'Distinguido', color: 'text-emerald-400', icon: '🏆' };
+          if (pct >= .7)   return { label: 'Aprobado',    color: 'text-sky-400',     icon: '✅' };
+          return               { label: 'Repaso necesario', color: 'text-amber-400', icon: '📚' };
+        },
+
+        /** Reinicia el simulador */
+        restart() {
+          this.phase       = 0;
+          this.score       = 0;
+          this.answered    = false;
+          this.selectedIdx = null;
+          this.showFeedback = false;
+          this.feedbackText = '';
+          this.finished    = false;
+        },
+
+        /** Clase CSS para cada opción según su estado */
+        optionClass(idx) {
+          if (!this.answered) {
+            return 'border-slate-600 bg-slate-800/60 hover:border-sky-500 hover:bg-slate-700/60';
+          }
+          const opt = this.currentPhase.options[idx];
+          if (opt.correct) return 'border-emerald-500 bg-emerald-900/30';
+          if (idx === this.selectedIdx) return 'border-red-500 bg-red-900/30';
+          return 'border-slate-700 bg-slate-800/40 opacity-50';
+        }
+      };
+    };
+  </script>
+
+  <!-- Alpine.js CDN — cargado DESPUÉS de definir window.caseData -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+
+<!-- ════════════════════════════════════════════════════════════════════
+     BODY — x-data inicializa Alpine con nuestra función caseData
+═════════════════════════════════════════════════════════════════════ -->
+<body
+  x-data="caseData()"
+  class="scanlines min-h-screen bg-slate-900 bg-grid text-slate-100 antialiased"
+>
+
+  <!-- ── Ruido de fondo sutil ──────────────────────────────────────── -->
+  <div class="pointer-events-none fixed inset-0 opacity-[.03]"
+    style="background-image:url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%22200%22><filter id=%22n%22><feTurbulence type=%22fractalNoise%22 baseFrequency=%220.9%22 numOctaves=%224%22 stitchTiles=%22stitch%22/></filter><rect width=%22200%22 height=%22200%22 filter=%22url(%23n)%22 opacity=%221%22/></svg>')">
+  </div>
+
+  <!-- ═══════════════ HEADER ═══════════════════════════════════════ -->
+  <header class="sticky top-0 z-50 border-b border-slate-700/60 bg-slate-900/80 backdrop-blur-md">
+    <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
+
+      <!-- Logo + título -->
+      <div class="flex items-center gap-3">
+        <!-- Ojo SVG animado -->
+        <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+          <circle cx="18" cy="18" r="17" stroke="#38bdf8" stroke-width="1.5" opacity=".4"/>
+          <ellipse cx="18" cy="18" rx="10" ry="7" stroke="#38bdf8" stroke-width="1.5"/>
+          <circle cx="18" cy="18" r="4" fill="#38bdf8" opacity=".9"/>
+          <circle cx="19.5" cy="16.5" r="1.2" fill="white" opacity=".7"/>
+        </svg>
+        <div>
+          <p class="font-display text-xs font-600 uppercase tracking-widest text-sky-400">Simulador Clínico</p>
+          <h1 class="font-display text-sm font-bold leading-tight text-white sm:text-base">
+            Insuficiencia de Acomodación
+          </h1>
+        </div>
+      </div>
+
+      <!-- Score + toggle blur -->
+      <div class="flex items-center gap-4">
+        <!-- Blur toggle -->
+        <button
+          @click="showBlur = !showBlur"
+          class="flex items-center gap-1.5 rounded-full border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-display font-600 text-slate-300 transition hover:border-sky-500 hover:text-sky-400"
+          title="Alternar efecto borroso"
+        >
+          <span x-text="showBlur ? '👁️ Blur ON' : '👁️ Blur OFF'"></span>
+        </button>
+
+        <!-- Score badge -->
+        <div class="text-right">
+          <p class="font-display text-[10px] uppercase tracking-widest text-slate-400">Puntuación</p>
+          <p class="font-display text-xl font-800 leading-none" :class="scoreColor">
+            <span x-text="score"></span>/<span x-text="maxScore"></span>
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Barra de progreso de fases -->
+    <div class="h-1 w-full bg-slate-800">
+      <div
+        class="progress-fill h-full bg-gradient-to-r from-sky-500 to-indigo-500"
+        :style="`width: ${finished ? 100 : progress}%`"
+      ></div>
+    </div>
+  </header>
+
+  <!-- ═══════════════ MAIN CONTENT ═══════════════════════════════════ -->
+  <main class="mx-auto max-w-5xl px-4 py-8">
+
+    <!-- ───────────────── PANTALLA FINAL ───────────────────────────── -->
+    <div x-show="finished" x-transition class="fade-up">
+      <div class="overflow-hidden rounded-2xl border border-slate-700 bg-slate-800/60 p-8 text-center backdrop-blur-sm">
+
+        <!-- Icono de resultado -->
+        <div class="mb-4 text-6xl" x-text="finalGrade.icon"></div>
+        <h2 class="font-display mb-1 text-3xl font-800" :class="finalGrade.color" x-text="finalGrade.label"></h2>
+        <p class="font-display mb-6 text-slate-400">Caso clínico completado</p>
+
+        <!-- Score grande -->
+        <div class="mb-8 inline-flex items-baseline gap-2">
+          <span class="font-display text-7xl font-800" :class="scoreColor" x-text="score"></span>
+          <span class="font-display text-2xl text-slate-500">/ <span x-text="maxScore"></span> pts</span>
+        </div>
+
+        <!-- Resumen clínico -->
+        <div class="mb-8 rounded-xl border border-slate-600/50 bg-slate-900/60 p-6 text-left">
+          <h3 class="font-display mb-3 text-sm font-700 uppercase tracking-widest text-sky-400">📋 Resumen del Caso</h3>
+          <ul class="space-y-2 text-sm text-slate-300">
+            <li>• <strong class="text-white">Paciente:</strong> Sebastián, 14 años, síntomas de visión borrosa en VP y cefalea frontal</li>
+            <li>• <strong class="text-white">Diagnóstico:</strong> Insuficiencia de Acomodación (AA 4.5–5.0 D; mínimo Hofstetter: 11.5 D)</li>
+            <li>• <strong class="text-white">Evaluación:</strong> Push-up con regla de RAF + flexibilidad acomodativa (3 cpm)</li>
+            <li>• <strong class="text-white">Tratamiento:</strong> Terapia visual con Cuerda de Brock — 10–15 min/día, 5 días/semana</li>
+            <li>• <strong class="text-white">Pronóstico:</strong> Resolución en 8–12 semanas según protocolo PEDIG (2019)</li>
+          </ul>
+        </div>
+
+        <!-- Botón reiniciar -->
+        <button
+          @click="restart()"
+          class="font-display rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 px-8 py-3 font-700 text-white transition hover:opacity-90 active:scale-95"
+        >
+          🔄 Repetir Simulación
+        </button>
+      </div>
+
+      <!-- Bibliografía -->
+      <div class="mt-6 rounded-xl border border-slate-700/40 bg-slate-800/30 p-5">
+        <h3 class="font-display mb-3 text-xs font-700 uppercase tracking-widest text-slate-400">Referencias</h3>
+        <ul class="space-y-1 text-xs text-slate-500">
+          <li>• Scheiman M, Wick B. <em>Clinical Management of Binocular Vision.</em> 4th ed. Wolters Kluwer; 2014.</li>
+          <li>• American Academy of Ophthalmology. <em>Preferred Practice Pattern: Esotropia and Exotropia.</em> 2022.</li>
+          <li>• COVD. <em>Clinical Practice Guidelines for Vision Therapy.</em> 2021.</li>
+          <li>• Hofstetter HW. A useful age-amplitude formula. <em>Optom World.</em> 1950;38:42–45.</li>
+          <li>• PEDIG Collaborative. Optometric vision therapy for convergence insufficiency. <em>Arch Ophthalmol.</em> 2008;126(10):1336–1349.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- ───────────────── PANEL PRINCIPAL (fases activas) ──────────── -->
+    <div x-show="!finished">
+
+      <!-- Indicadores de fases -->
+      <div class="mb-6 flex items-center gap-2 overflow-x-auto pb-1">
+        <template x-for="(ph, i) in phases" :key="i">
+          <div class="flex items-center gap-2">
+            <div
+              class="font-display flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-700 transition-all duration-300"
+              :class="{
+                'bg-sky-500 text-white shadow-lg shadow-sky-500/30': i === phase && !finished,
+                'bg-slate-700 text-slate-400': i !== phase || finished,
+                'bg-emerald-900/50 text-emerald-400 border border-emerald-700/50': i < phase
+              }"
+            >
+              <span x-text="ph.icon"></span>
+              <span x-text="ph.label"></span>
+            </div>
+            <div x-show="i < phases.length - 1" class="h-px w-4 shrink-0 bg-slate-700"></div>
+          </div>
+        </template>
+      </div>
+
+      <!-- CARD PRINCIPAL -->
+      <div class="glow-border fade-up overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-800/50 backdrop-blur-sm">
+
+        <!-- ── Cabecera de la fase ── -->
+        <div class="border-b border-slate-700/60 bg-slate-900/40 px-6 py-5">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <span class="font-display mb-1 inline-block rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-xs font-700 uppercase tracking-wider text-sky-400"
+                x-text="currentPhase.label">
+              </span>
+              <h2 class="font-display mt-2 text-xl font-800 text-white sm:text-2xl"
+                x-text="currentPhase.title">
+              </h2>
+            </div>
+            <!-- Badge de puntos -->
+            <div class="shrink-0 text-right">
+              <p class="font-display text-[10px] uppercase tracking-widest text-slate-500">Puntos</p>
+              <p class="font-display text-2xl font-800 text-amber-400" x-text="`+${currentPhase.points}`"></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-6">
+          <div class="grid gap-6 lg:grid-cols-5">
+
+            <!-- ── Columna izquierda: contexto + blur ── -->
+            <div class="lg:col-span-2">
+
+              <!-- Experiencia de visión borrosa -->
+              <div class="mb-4 rounded-xl border border-indigo-500/30 bg-indigo-950/30 p-4">
+                <p class="font-display mb-2 text-[10px] font-700 uppercase tracking-widest text-indigo-400">
+                  👁️ Experiencia del paciente
+                </p>
+                <p class="text-sm italic leading-relaxed text-slate-300"
+                  :class="{ 'blur-vision': showBlur }"
+                  x-text="currentPhase.blurText"
+                ></p>
+                <p x-show="showBlur" class="mt-2 text-[10px] text-indigo-400/60">
+                  ↑ Simula la visión borrosa del paciente. Usa el botón "Blur" para alternar.
+                </p>
+              </div>
+
+              <!-- Contexto clínico -->
+              <div class="rounded-xl border border-slate-600/40 bg-slate-900/50 p-4">
+                <p class="font-display mb-2 text-[10px] font-700 uppercase tracking-widest text-slate-400">
+                  📁 Contexto clínico
+                </p>
+                <p class="text-sm leading-relaxed text-slate-300"
+                  x-text="currentPhase.context">
+                </p>
+              </div>
+
+              <!-- Diagrama del ojo (Fase 2 únicamente) -->
+              <div x-show="phase === 1" class="mt-4 rounded-xl border border-slate-600/40 bg-slate-900/50 p-4">
+                <p class="font-display mb-3 text-[10px] font-700 uppercase tracking-widest text-slate-400">
+                  🔭 Diagrama: Músculo Ciliar
+                </p>
+                <!-- SVG esquema simplificado del ojo en corte sagital -->
+                <svg viewBox="0 0 220 140" class="w-full" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <!-- Esclera -->
+                  <ellipse cx="110" cy="70" rx="85" ry="60" stroke="#475569" stroke-width="1.5" fill="#1e293b"/>
+                  <!-- Córnea -->
+                  <path d="M 50 50 Q 25 70 50 90" stroke="#7dd3fc" stroke-width="2" fill="none"/>
+                  <!-- Iris -->
+                  <ellipse cx="68" cy="70" rx="14" ry="18" stroke="#818cf8" stroke-width="1.5" fill="#1e1b4b" opacity=".8"/>
+                  <!-- Pupila -->
+                  <ellipse cx="68" cy="70" rx="6" ry="8" fill="#0f0f1a"/>
+                  <!-- Cristalino -->
+                  <ellipse cx="95" cy="70" rx="12" ry="16" stroke="#fbbf24" stroke-width="1.5" fill="#fef3c7" opacity=".15"/>
+                  <text x="87" y="74" font-size="6" fill="#fbbf24" font-family="Syne,sans-serif">LENS</text>
+                  <!-- Músculo ciliar (flechas) -->
+                  <line x1="82" y1="54" x2="95" y2="58" stroke="#34d399" stroke-width="1.5" stroke-dasharray="3 2" class="ray-animate"/>
+                  <line x1="82" y1="86" x2="95" y2="82" stroke="#34d399" stroke-width="1.5" stroke-dasharray="3 2" class="ray-animate"/>
+                  <text x="56" y="46" font-size="6" fill="#34d399" font-family="Syne,sans-serif">M. Ciliar</text>
+                  <!-- Retina -->
+                  <text x="160" y="73" font-size="6" fill="#94a3b8" font-family="Syne,sans-serif" text-anchor="middle">Retina</text>
+                  <!-- Rayo de luz -->
+                  <line x1="20" y1="70" x2="140" y2="70" stroke="#38bdf8" stroke-width="1" stroke-dasharray="4 3" opacity=".5" class="ray-animate"/>
+                  <!-- Fóvea -->
+                  <circle cx="185" cy="70" r="3" fill="#f472b6" opacity=".8"/>
+                  <text x="185" y="82" font-size="5.5" fill="#f472b6" text-anchor="middle" font-family="Syne,sans-serif">Fóvea</text>
+                </svg>
+              </div>
+
+              <!-- Diagrama Cuerda de Brock (Fase 3) -->
+              <div x-show="phase === 2" class="mt-4 rounded-xl border border-slate-600/40 bg-slate-900/50 p-4">
+                <p class="font-display mb-3 text-[10px] font-700 uppercase tracking-widest text-slate-400">
+                  🧵 Cuerda de Brock
+                </p>
+                <svg viewBox="0 0 220 100" class="w-full" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <!-- Cuerda -->
+                  <line x1="10" y1="50" x2="210" y2="50" stroke="#64748b" stroke-width="2"/>
+                  <!-- Cuentas -->
+                  <circle cx="60" cy="50" r="8" fill="#ef4444" opacity=".9"/>
+                  <text x="60" y="70" text-anchor="middle" font-size="7" fill="#ef4444" font-family="Syne,sans-serif">40 cm</text>
+                  <circle cx="120" cy="50" r="8" fill="#fbbf24" opacity=".9"/>
+                  <text x="120" y="70" text-anchor="middle" font-size="7" fill="#fbbf24" font-family="Syne,sans-serif">20 cm</text>
+                  <circle cx="175" cy="50" r="8" fill="#34d399" opacity=".9"/>
+                  <text x="175" y="70" text-anchor="middle" font-size="7" fill="#34d399" font-family="Syne,sans-serif">10 cm</text>
+                  <!-- Nariz del paciente -->
+                  <circle cx="205" cy="50" r="5" fill="#818cf8" opacity=".7"/>
+                  <text x="205" y="66" text-anchor="middle" font-size="6" fill="#818cf8" font-family="Syne,sans-serif">👁</text>
+                  <!-- Líneas de visión convergente -->
+                  <line x1="205" y1="50" x2="120" y2="50" stroke="#818cf8" stroke-width="1" stroke-dasharray="3 2" opacity=".5"/>
+                  <text x="110" y="20" text-anchor="middle" font-size="7" fill="#94a3b8" font-family="Syne,sans-serif">Diplopia fisiológica</text>
+                  <!-- Patrón X -->
+                  <line x1="90" y1="30" x2="150" y2="50" stroke="#38bdf8" stroke-width="0.8" opacity=".4"/>
+                  <line x1="90" y1="70" x2="150" y2="50" stroke="#38bdf8" stroke-width="0.8" opacity=".4"/>
+                </svg>
+              </div>
+
+            </div>
+
+            <!-- ── Columna derecha: pregunta + opciones ── -->
+            <div class="lg:col-span-3">
+
+              <!-- Pregunta -->
+              <div class="mb-5 rounded-xl border border-sky-500/20 bg-sky-950/20 p-4">
+                <p class="font-display mb-1 text-[10px] font-700 uppercase tracking-widest text-sky-400">
+                  ❓ Pregunta clínica
+                </p>
+                <p class="font-display text-base font-600 leading-snug text-white sm:text-lg"
+                  x-text="currentPhase.question">
+                </p>
+              </div>
+
+              <!-- Opciones de respuesta -->
+              <div class="space-y-3">
+                <template x-for="(opt, i) in currentPhase.options" :key="i">
+                  <button
+                    @click="selectOption(i)"
+                    :disabled="answered"
+                    class="opt-btn w-full rounded-xl border p-4 text-left text-sm text-slate-200 transition"
+                    :class="optionClass(i)"
+                  >
+                    <div class="flex items-start gap-3">
+                      <!-- Letra de opción -->
+                      <span
+                        class="font-display mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-800"
+                        :class="optionClass(i)"
+                        x-text="['A','B','C','D'][i]"
+                      ></span>
+                      <!-- Texto de opción -->
+                      <span x-text="opt.text" class="leading-relaxed"></span>
+                      <!-- Check / X -->
+                      <span x-show="answered && opt.correct" class="ml-auto shrink-0 text-emerald-400">✓</span>
+                      <span x-show="answered && i === selectedIdx && !opt.correct" class="ml-auto shrink-0 text-red-400">✗</span>
+                    </div>
+                  </button>
+                </template>
+              </div>
+
+              <!-- ── Feedback clínico ── -->
+              <div
+                x-show="showFeedback"
+                x-transition:enter="transition ease-out duration-300"
+                x-transition:enter-start="opacity-0 translate-y-4"
+                x-transition:enter-end="opacity-100 translate-y-0"
+                class="mt-5 rounded-xl border p-5"
+                :class="feedbackCorrect
+                  ? 'border-emerald-600/50 bg-emerald-950/40'
+                  : 'border-red-600/40 bg-red-950/30'"
+              >
+                <!-- Header del feedback -->
+                <div class="mb-3 flex items-center gap-2">
+                  <span class="text-lg" x-text="feedbackCorrect ? '✅' : '❌'"></span>
+                  <span
+                    class="font-display text-sm font-800 uppercase tracking-wide"
+                    :class="feedbackCorrect ? 'text-emerald-400' : 'text-red-400'"
+                    x-text="feedbackCorrect ? 'Respuesta Correcta' : 'Respuesta Incorrecta'"
+                  ></span>
+                </div>
+                <!-- Explicación -->
+                <p class="whitespace-pre-line text-sm leading-relaxed text-slate-200"
+                  x-text="feedbackText">
+                </p>
+
+                <!-- Botón siguiente -->
+                <button
+                  @click="nextPhase()"
+                  class="font-display mt-4 flex items-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 px-5 py-2.5 text-sm font-700 text-white transition hover:opacity-90 active:scale-95"
+                >
+                  <span x-text="phase < phases.length - 1 ? 'Siguiente fase →' : 'Ver resultados 🏁'"></span>
+                </button>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Footer informativo ── -->
+      <div class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/40 bg-slate-800/30 px-5 py-3 text-xs text-slate-500">
+        <span>📖 Basado en protocolos AAO · COVD · PEDIG</span>
+        <span class="font-display font-700 text-sky-500/60">Optometría Clínica · Terapia Visual</span>
+      </div>
+    </div>
+
+  </main>
+</body>
+</html>
